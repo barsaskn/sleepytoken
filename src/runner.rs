@@ -123,7 +123,7 @@ pub fn invoke(
     };
     let end_len = std::fs::metadata(log).map(|m| m.len()).unwrap_or(start_len);
     let written = end_len.saturating_sub(start_len);
-    let tail = util::read_tail(log, written.min(8192));
+    let tail = util::read_tail_before(log, end_len, written.min(8192));
     // A tool the agent started and left running, like a dev server or a test watcher, would keep running all night,
     // and after the night too. On Windows the job ends it when the run ends. The log is read first: what a tool writes
     // while it is stopped must not judge the agent's run.
@@ -397,7 +397,9 @@ mod unix_tests {
     #[test]
     fn what_a_tool_writes_while_it_is_stopped_does_not_judge_the_run() {
         let (outcome, dir) = run_until(
-            "(trap 'echo error 429; exit' TERM; sleep 60 & wait) & echo $! > tool.pid; exit 0",
+            // The agent exits only once the tool has set its trap, so the tool does write while it is stopped.
+            "(trap 'echo error 429; exit' TERM; touch ready; sleep 60 & wait) & echo $! > tool.pid; \
+             until [ -f ready ]; do sleep 0.05; done; exit 0",
             Local::now() + chrono::Duration::seconds(60),
         );
         let pid = tool_pid(&dir);
@@ -406,6 +408,11 @@ mod unix_tests {
             "the tool the agent started (pid {pid}) is still running"
         );
         assert_eq!(outcome, Outcome::Ok);
+        let log = std::fs::read_to_string(dir.path().join("log.txt")).unwrap();
+        assert!(
+            log.contains("error 429"),
+            "the tool wrote nothing while it was stopped: {log:?}"
+        );
     }
 
     #[test]
