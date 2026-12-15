@@ -391,7 +391,6 @@ mod unix_tests {
         );
     }
 
-    // The agent ends on TERM at once, but its tool ignores TERM: it must still be stopped, with KILL.
     // The run is judged by what the agent wrote before it exited. A tool that writes `error 429` while it is being
     // stopped must not turn the agent's finished run into a usage limit.
     #[test]
@@ -415,6 +414,7 @@ mod unix_tests {
         );
     }
 
+    // The agent ends on TERM at once, but its tool ignores TERM: it must still be stopped, with KILL.
     #[test]
     fn deadline_stops_a_tool_that_ignores_term() {
         let (outcome, dir) = run_until(
