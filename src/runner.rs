@@ -121,15 +121,16 @@ pub fn invoke(
             }
         }
     };
+    let end_len = std::fs::metadata(log).map(|m| m.len()).unwrap_or(start_len);
+    let written = end_len.saturating_sub(start_len);
+    let tail = util::read_tail(log, written.min(8192));
     // A tool the agent started and left running, like a dev server or a test watcher, would keep running all night,
-    // and after the night too. On Windows the job ends it when the run ends.
+    // and after the night too. On Windows the job ends it when the run ends. The log is read first: what a tool writes
+    // while it is stopped must not judge the agent's run.
     #[cfg(not(windows))]
     if status.is_some() {
         stop(&mut child);
     }
-    let end_len = std::fs::metadata(log).map(|m| m.len()).unwrap_or(start_len);
-    let written = end_len.saturating_sub(start_len);
-    let tail = util::read_tail(log, written.min(8192));
     let Some(status) = status else {
         return if reserved {
             Outcome::Reserved
@@ -391,6 +392,22 @@ mod unix_tests {
     }
 
     // The agent ends on TERM at once, but its tool ignores TERM: it must still be stopped, with KILL.
+    // The run is judged by what the agent wrote before it exited. A tool that writes `error 429` while it is being
+    // stopped must not turn the agent's finished run into a usage limit.
+    #[test]
+    fn what_a_tool_writes_while_it_is_stopped_does_not_judge_the_run() {
+        let (outcome, dir) = run_until(
+            "(trap 'echo error 429; exit' TERM; sleep 60 & wait) & echo $! > tool.pid; exit 0",
+            Local::now() + chrono::Duration::seconds(60),
+        );
+        let pid = tool_pid(&dir);
+        assert!(
+            wait_gone(pid),
+            "the tool the agent started (pid {pid}) is still running"
+        );
+        assert_eq!(outcome, Outcome::Ok);
+    }
+
     #[test]
     fn deadline_stops_a_tool_that_ignores_term() {
         let (outcome, dir) = run_until(
